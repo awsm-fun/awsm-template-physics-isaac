@@ -222,6 +222,7 @@ fn about_tab() -> Vec<Dom> {
             .class("about-keys")
             .child(key_row(vec![html!("span", { .text("Drag") })], "orbit the camera"))
             .child(key_row(vec![html!("span", { .text("Wheel") })], "zoom"))
+            .child(key_row(vec![html!("span", { .text("F") })], "fullscreen (Esc leaves it)"))
             .child(key_row(
                 vec![code("?stream=ws://…")],
                 "follow a live stream at that address instead of the replay (task stream runs one locally)",
