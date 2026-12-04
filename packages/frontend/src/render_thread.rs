@@ -28,8 +28,8 @@ use web_sys::js_sys;
 
 use awsm_renderer::AwsmRenderer;
 use awsm_renderer_settings::{
-    apply_anti_aliasing, post_to_page, scene_anti_aliasing, AaMode, SettingsToPage,
-    SettingsToWorker,
+    apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode,
+    SettingsToPage, SettingsToWorker,
 };
 use awsm_renderer_stats::{
     post_report, stats_logging, FrameInput, RendererTimings, StatsCollector, StatsToWorker,
@@ -339,6 +339,9 @@ async fn run(
     // applied yet (a newer one replaces it), and whether one is being applied.
     let pending_aa: Rc<Cell<Option<AaMode>>> = Rc::new(Cell::new(None));
     let busy = Rc::new(Cell::new(false));
+    // The page auto-tuner's latest TAA render scale (the kit's `taa-scale`),
+    // applied by the render loop; an anti-aliasing change drops it.
+    let pending_taa_scale: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
 
     install_onmessage(
         link.clone(),
@@ -347,6 +350,7 @@ async fn run(
         canvas.clone(),
         collector.clone(),
         pending_aa.clone(),
+        pending_taa_scale.clone(),
     )?;
     // Only now is the worker listening — main allocates the pose block from
     // this message.
@@ -411,6 +415,16 @@ async fn run(
             schedule(&raf_run);
             return;
         };
+        // The auto-tuner's TAA render scale: sync, no compile, TAA keeps its
+        // history. Only here, with the renderer in hand and no
+        // anti-aliasing change pending or running.
+        if let Some(scale) = pending_taa_scale.take() {
+            match apply_taa_scale(r, scale) {
+                Ok(Some(applied)) => tracing::info!("render thread: TAA render scale {applied}"),
+                Ok(None) => {}
+                Err(message) => tracing::warn!("render thread: {message}"),
+            }
+        }
 
         // The renderer group's breakdown (our phases and awsm-renderer's CPU
         // scopes) is timed on every frame while it is expanded, never else.
@@ -662,6 +676,7 @@ fn install_onmessage(
     canvas: web_sys::OffscreenCanvas,
     collector: Rc<RefCell<StatsCollector>>,
     pending_aa: Rc<Cell<Option<AaMode>>>,
+    pending_taa_scale: Rc<Cell<Option<f32>>>,
 ) -> Result<(), JsValue> {
     let scope = js_sys::global().unchecked_into::<web_sys::DedicatedWorkerGlobalScope>();
     let cb = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
@@ -718,7 +733,13 @@ fn install_onmessage(
         // The settings and stats kit's messages (`{type: …}`).
         if let Some(message) = SettingsToWorker::from_js(&data) {
             match message {
-                Ok(SettingsToWorker::AntiAlias { mode }) => pending_aa.set(Some(mode)),
+                // A new mode brings its own TAA scale: drop a pending one.
+                Ok(SettingsToWorker::AntiAlias { mode }) => {
+                    pending_aa.set(Some(mode));
+                    pending_taa_scale.set(None);
+                }
+                // The page's auto-tuner: the render loop applies the latest.
+                Ok(SettingsToWorker::TaaScale { scale }) => pending_taa_scale.set(Some(scale)),
                 Ok(SettingsToWorker::Resize { width, height }) => {
                     if width > 0 && height > 0 {
                         canvas.set_width(width);

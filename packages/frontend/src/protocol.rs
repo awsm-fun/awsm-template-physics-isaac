@@ -7,10 +7,10 @@
 //!   result to the renderer's pose sink. The renderer knows nothing about Isaac, captures or sockets.
 //! - **main ↔ render worker**: small serde messages (progress, the scene's sim
 //!   instances), the settings and stats kit's messages (resize, the
-//!   anti-aliasing mode and its compile progress, the Stats report and which
-//!   Stats groups are open: plain objects with a `type`, see
-//!   awsm-renderer-settings and awsm-renderer-stats) and, once per
-//!   main-thread frame while it moves, the camera state (see
+//!   anti-aliasing mode and its compile progress, the auto-tuner's TAA
+//!   scale, the Stats report and which Stats groups are open: plain objects
+//!   with a `type`, see awsm-renderer-settings and awsm-renderer-stats) and,
+//!   once per main-thread frame while it moves, the camera state (see
 //!   `crate::camera`).
 //! - **main ↔ pose worker**: raw JS objects (`{kind: ...}`) — see the worker.
 //!
