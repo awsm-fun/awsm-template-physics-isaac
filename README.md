@@ -121,6 +121,11 @@ renderer's meshopt C++ decode path. Apple's clang has no wasm backend, so on
 macOS `brew install llvm` (the Taskfile finds the Homebrew path). Linux distro
 clang works as-is.
 
+Other tasks: `task build` (production build into `dist/`), `task check` (everything
+CI runs: formatting, clippy with warnings as errors), `task fmt`, `task clean`,
+and `task editors` (the servers that connect Claude Code to
+[scene.awsm.fun](https://scene.awsm.fun) and [audio.awsm.fun](https://audio.awsm.fun)).
+
 Open it in a browser with **WebGPU** and **`SharedArrayBuffer`** (recent
 Chrome/Edge). Drag to orbit, wheel to zoom.
 
