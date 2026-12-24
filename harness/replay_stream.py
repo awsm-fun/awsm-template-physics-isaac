@@ -2,7 +2,7 @@
 wire, so the stream path can be exercised without Isaac Sim.
 
     pip install websockets
-    python harness/replay_stream.py media/captures/*.capture.json
+    python harness/replay_stream.py media/live/captures/*.capture.json
     # then open the player with ?stream=ws://127.0.0.1:8765
 
 Each capture is sent with the fingerprint it records (`source.sha256`), so the

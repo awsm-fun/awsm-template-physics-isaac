@@ -19,7 +19,7 @@
 //! Isaac Sim cannot run in a browser, so the pose worker has two sources and
 //! the rest of the app cannot tell them apart:
 //!
-//! - **replay** (default): loops each robot's `media/captures/<model>.capture.json`
+//! - **replay** (default): loops each robot's `media/live/captures/<model>.capture.json`
 //!   — a scripted joint sweep recorded offline by forward kinematics over the
 //!   USD joints (`awsm-renderer-isaac-record`). Joint animation, not physics.
 //! - **stream** (`?stream=ws://host:port`): frames from a live producer — an
@@ -147,7 +147,7 @@ pub fn pose_block_bytes(geoms: &[usize]) -> usize {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct InstanceInfo {
     /// The compiled model's name (`panda`, `anymal`) — the replay capture is
-    /// `media/captures/<model>.capture.json`.
+    /// `media/live/captures/<model>.capture.json`.
     pub model: String,
     /// Lowercase hex SHA-256 of the root USD — the fingerprint every capture
     /// and stream frame must carry.
