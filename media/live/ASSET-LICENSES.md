@@ -1,7 +1,7 @@
 # Robot asset licenses
 
-The robots under `media/` (the player bundle in `media/bundle/` and the
-captures in `media/captures/`) are **derived from** two assets in the NVIDIA
+The robots under `media/` (the player bundle in `media/live/bundle/` and the
+captures in `media/live/captures/`) are **derived from** two assets in the NVIDIA
 Isaac Sim 5.0 asset library. NVIDIA's asset tables list each robot's own
 license, which is the one that applies to it:
 

@@ -5,7 +5,7 @@
 //
 // Two sources, indistinguishable to the rest of the app:
 //
-//   replay (default)    loops media/captures/<model>.capture.json — a scripted
+//   replay (default)    loops media/live/captures/<model>.capture.json — a scripted
 //                       joint sweep recorded offline by forward kinematics
 //                       over the USD joints (awsm-renderer-isaac-record).
 //                       Joint animation, not physics. Each capture frame is
