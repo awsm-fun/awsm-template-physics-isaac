@@ -26,6 +26,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::js_sys;
 
+use awsm_renderer::preallocation::Preallocation;
 use awsm_renderer::AwsmRenderer;
 use awsm_renderer_settings::{
     apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode,
@@ -56,7 +57,7 @@ const CAMERA_FAR: f32 = 400.0;
 /// one release to the next, so after a deployed upgrade a browser could
 /// otherwise pair a cached old transcoder with the new worker script. Bump it
 /// together with the awsm-renderer version in Cargo.toml.
-const BASIS_VERSION: &str = "0.50.2";
+const BASIS_VERSION: &str = "0.51.0";
 
 /// The renderer, shared by the frame loop and the message handler. `None`
 /// while an anti-aliasing change owns it across its awaits.
@@ -188,6 +189,23 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Room for the scene's geometry, taken at once when the renderer starts. Without
+/// it the buffers start small and are replaced while the scene loads, which costs
+/// memory on the GPU and here. The sizes are what the scene in `media/live/bundle/`
+/// uses, rounded up a little. A larger scene still loads: the buffers grow.
+///
+/// Measure again when the scene changes: `renderer.meshes.geometry_pool_used_bytes()`
+/// is the first number, and the second is about a fifteenth of it.
+fn scene_geometry() -> Preallocation {
+    Preallocation {
+        mesh_geometry_bytes: 21_270_000,
+        mesh_index_bytes: 1_360_000,
+        // The scene has nothing see-through.
+        transparent_geometry_bytes: 0,
+        ..Default::default()
+    }
+}
+
 async fn run(
     gpu_builder: awsm_renderer::core::renderer::AwsmRendererWebGpuBuilder,
     canvas: web_sys::OffscreenCanvas,
@@ -200,6 +218,7 @@ async fn run(
 
     let mut renderer = AwsmRendererBuilder::new(gpu_builder)
         .with_anti_aliasing(aa.to_anti_aliasing())
+        .with_preallocation(scene_geometry())
         // GPU frame timing for the Stats panel's GPU group: timestamp queries
         // on every pass, folded into one whole-frame span (cheap; silently
         // off without `timestamp-query`). The CPU tier stays `Off` until the
