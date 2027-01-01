@@ -29,8 +29,9 @@ use web_sys::js_sys;
 use awsm_renderer::preallocation::Preallocation;
 use awsm_renderer::AwsmRenderer;
 use awsm_renderer_settings::{
-    apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode,
-    SettingsToPage, SettingsToWorker,
+    apply_anti_aliasing, apply_taa_scale, post_to_page, scene_anti_aliasing, AaMode, Drawing,
+    GraphicsToPage, GraphicsToWorker, Measuring, SceneGraphics, SettingsToPage, SettingsToWorker,
+    Switches,
 };
 use awsm_renderer_stats::{
     post_report, stats_logging, FrameInput, RendererTimings, StatsCollector, StatsToWorker,
@@ -60,7 +61,8 @@ const CAMERA_FAR: f32 = 400.0;
 const BASIS_VERSION: &str = "0.56.0";
 
 /// The renderer, shared by the frame loop and the message handler. `None`
-/// while an anti-aliasing change owns it across its awaits.
+/// while an anti-aliasing change or a switch of Advanced graphics owns it
+/// across its awaits.
 type RendererCell = Rc<RefCell<Option<AwsmRenderer>>>;
 
 /// The live link between the pose block and the scene's robots.
@@ -125,8 +127,9 @@ impl FramePeriod {
     }
 }
 
-/// Worker entry: unpack the transferred `OffscreenCanvas`, the page origin and
-/// the page's settings (`aa`, the anti-aliasing mode id; `stream`, whether the
+/// Worker entry: unpack what main sends (the transferred `OffscreenCanvas`; the
+/// media and the app's base URLs, `origin` and `app_base`; `aa`, the
+/// anti-aliasing mode id; `drawing`, forward or not; `stream`, whether the
 /// poses come from a live stream), build the WebGPU device, and kick off the
 /// async load + render.
 pub fn start(payload: JsValue) -> Result<(), JsValue> {
@@ -149,6 +152,12 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
         .and_then(|v| v.as_string())
         .and_then(|id| AaMode::from_id(&id))
         .unwrap_or(AaMode::Msaa);
+    // How main wants it drawn: forward or not (Advanced graphics).
+    let drawing = js_sys::Reflect::get(&payload, &JsValue::from_str("drawing"))
+        .ok()
+        .and_then(|v| v.as_string())
+        .map(|query| Drawing::from_query(&query))
+        .unwrap_or_default();
     let stream = js_sys::Reflect::get(&payload, &JsValue::from_str("stream"))
         .ok()
         .and_then(|v| v.as_bool())
@@ -179,7 +188,7 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
         .with_device_request_limits(DeviceRequestLimits::max_all());
 
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(err) = run(gpu_builder, canvas_handle, origin, aa, stream).await {
+        if let Err(err) = run(gpu_builder, canvas_handle, origin, aa, drawing, stream).await {
             tracing::error!("render thread: {err:?}");
             post_to_main(&RenderMsg::Error {
                 message: format!("{err:?}"),
@@ -196,7 +205,11 @@ pub fn start(payload: JsValue) -> Result<(), JsValue> {
 ///
 /// Measure again when the scene changes: `renderer.meshes.geometry_pool_used_bytes()`
 /// is the first number, and the second is about a fifteenth of it.
-fn scene_geometry() -> Preallocation {
+fn scene_geometry(drawing: Drawing) -> Preallocation {
+    if drawing.forward {
+        // That path keeps the geometry in another way, and grows into it.
+        return Preallocation::default();
+    }
     Preallocation {
         mesh_geometry_bytes: 21_270_000,
         mesh_index_bytes: 1_360_000,
@@ -211,6 +224,7 @@ async fn run(
     canvas: web_sys::OffscreenCanvas,
     origin: String,
     aa: AaMode,
+    drawing: Drawing,
     stream: bool,
 ) -> Result<(), JsValue> {
     use awsm_renderer::camera::CameraParams;
@@ -218,7 +232,9 @@ async fn run(
 
     let mut renderer = AwsmRendererBuilder::new(gpu_builder)
         .with_anti_aliasing(aa.to_anti_aliasing())
-        .with_preallocation(scene_geometry())
+        // Forward, or by a visibility buffer: main decides (`DRAW_FORWARD`).
+        .with_features(drawing.features(Default::default()))
+        .with_preallocation(scene_geometry(drawing))
         // GPU frame timing for the Stats panel's GPU group: timestamp queries
         // on every pass, folded into one whole-frame span (cheap; silently
         // off without `timestamp-query`). The CPU tier stays `Off` until the
@@ -282,6 +298,14 @@ async fn run(
     )
     .await
     .map_err(|e| JsValue::from_str(&format!("load_scene_for_player: {e}")))?;
+    // Advanced graphics: main hears which switches there are, as the scene has
+    // them, before anything is changed.
+    let graphics = SceneGraphics::new(&renderer, &loaded.lights);
+    post_to_page(&GraphicsToPage::GraphicsOptions {
+        values: graphics.options(),
+    });
+    let advanced = Advanced::default();
+    *advanced.scene.borrow_mut() = Some(graphics);
 
     // The loader builds the scene's particle emitters; the host ticks them
     // (as it does clips). Built before `loaded.mujoco` is moved out below.
@@ -377,6 +401,7 @@ async fn run(
         collector.clone(),
         pending_aa.clone(),
         pending_taa_scale.clone(),
+        advanced.clone(),
     )?;
     // Only now is the worker listening — main allocates the pose block from
     // this message.
@@ -396,7 +421,8 @@ async fn run(
     let mut prev_vsync: Option<f64> = None;
 
     *raf_init.borrow_mut() = Some(Closure::new(move |vsync_ms: f64| {
-        // An anti-aliasing change owns the renderer: skip the frame.
+        // An anti-aliasing change or a switch of Advanced graphics owns the
+        // renderer: skip the frame.
         if busy.get() {
             schedule(&raf_run);
             return;
@@ -431,6 +457,23 @@ async fn run(
                     busy.set(false);
                 });
             }
+            schedule(&raf_run);
+            return;
+        }
+        // A switch of Advanced graphics: the same way, as it can compile, too.
+        if let Some((id, values)) = advanced.pending.take() {
+            busy.set(true);
+            let (cell, busy, advanced) = (cell.clone(), busy.clone(), advanced.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let (renderer, scene) = (cell.borrow_mut().take(), advanced.scene.take());
+                if let (Some(mut renderer), Some(mut scene)) = (renderer, scene) {
+                    let error = scene.apply(&mut renderer, &values).await.err();
+                    *cell.borrow_mut() = Some(renderer);
+                    advanced.scene.replace(Some(scene));
+                    post_to_page(&GraphicsToPage::GraphicsDone { id, error });
+                }
+                busy.set(false);
+            });
             schedule(&raf_run);
             return;
         }
@@ -505,6 +548,17 @@ async fn run(
         }
         lap(Phase::Render);
         drop(guard);
+
+        // Advanced graphics times the picture as it is now.
+        let mut measuring = advanced.measuring.borrow_mut();
+        let measured = measuring
+            .as_mut()
+            .and_then(|timer| timer.frame(vsync_ms, worker_now() - frame_start));
+        if let Some(measured) = measured {
+            *measuring = None;
+            post_to_page(&GraphicsToPage::Measured(measured));
+        }
+        drop(measuring);
 
         frame_count = frame_count.wrapping_add(1);
         let mut c = collector.borrow_mut();
@@ -695,6 +749,36 @@ fn blend(a: &[f32], b: &[f32], alpha: f32, out: &mut [f32]) {
     }
 }
 
+/// Advanced graphics, between the messages and the render loop: what main asked
+/// for and the loop has not done yet.
+#[derive(Clone, Default)]
+struct Advanced {
+    /// The loaded scene's switches.
+    scene: Rc<RefCell<Option<SceneGraphics>>>,
+    /// The latest switches, with the message's id. A newer one replaces one not
+    /// applied yet.
+    pending: Rc<Cell<Option<(u32, Switches)>>>,
+    /// Times the picture as it is, over some frames.
+    measuring: Rc<RefCell<Option<Measuring>>>,
+}
+
+impl Advanced {
+    fn handle(&self, message: GraphicsToWorker) {
+        match message {
+            GraphicsToWorker::Graphics { id, values } => self.pending.set(Some((id, values))),
+            GraphicsToWorker::Measure {
+                id,
+                settle,
+                samples,
+            } => {
+                self.measuring
+                    .replace(Some(Measuring::new(id, settle, samples)));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn install_onmessage(
     link: Rc<RefCell<Option<PoseLink>>>,
     pending: Rc<RefCell<Option<Vec<awsm_renderer_scene_loader::mujoco::MujocoInstance>>>>,
@@ -703,6 +787,7 @@ fn install_onmessage(
     collector: Rc<RefCell<StatsCollector>>,
     pending_aa: Rc<Cell<Option<AaMode>>>,
     pending_taa_scale: Rc<Cell<Option<f32>>>,
+    advanced: Advanced,
 ) -> Result<(), JsValue> {
     let scope = js_sys::global().unchecked_into::<web_sys::DedicatedWorkerGlobalScope>();
     let cb = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
@@ -773,6 +858,13 @@ fn install_onmessage(
                     }
                 }
                 Err(err) => tracing::warn!("render thread: settings message: {err}"),
+            }
+            return;
+        }
+        if let Some(message) = GraphicsToWorker::from_js(&data) {
+            match message {
+                Ok(message) => advanced.handle(message),
+                Err(err) => tracing::warn!("render thread: Advanced graphics message: {err}"),
             }
             return;
         }

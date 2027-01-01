@@ -67,9 +67,9 @@ flowchart LR
 
     MAIN -- "spawns, transfers the OffscreenCanvas" --> RENDER
     MAIN -- "spawns, init: captures base + stream URL" --> POSE
-    RENDER -. "RenderMsg: Progress, SceneReady with instances, Ready, Error" .-> MAIN
+    RENDER -. "RenderMsg: Progress, SceneReady with instances, Ready, Error · kit: aa-compile-*, graphics-options, graphics-done, measured, stats (~1/s)" .-> MAIN
     MAIN -. "start + pose block + instances" .-> POSE
-    MAIN -. "pose block, then ResizeMsg, and the camera state once per frame while it moves" .-> RENDER
+    MAIN -. "pose block, the camera state once per frame while it moves · kit: resize, anti-alias, taa-scale, graphics, measure, stats-view, stats-page (1/s)" .-> RENDER
     POSE -. "progress, source status, errors" .-> MAIN
     WS -. "WebSocket frames, only with ?stream=" .-> POSE
     POSE == "writes time-stamped samples" ==> SAB
@@ -152,11 +152,14 @@ an expanded one is timed on every frame. CPU and GPU work run in parallel, so
 each must fit the budget on its own; they do not add up, except when the CPU
 waits on the GPU, which shows as missed frames. Late frames that keep happening
 turn the pose group red. The panel is off by default and remembers its state.
+
 **Settings** (bottom right) holds the render resolution and the
-anti-aliasing: Off, SMAA, MSAA 4×, TAA, or TAA upscaling from 67%, 58% or 50%
-of the resolution (Quality, Balanced, Performance). TAA is the default on a
-desktop; a touch device starts with MSAA 4× (and a lower resolution), a
-software GPU with anti-aliasing off (and 50% resolution). From there the
+anti-aliasing: Off, SMAA or MSAA 4×. By the visibility buffer (see
+[Advanced graphics](#advanced-graphics)) also TAA, or TAA upscaling from 67%,
+58% or 50% of the resolution (Quality, Balanced, Performance). On a desktop the
+default is MSAA 4×, or TAA by the visibility buffer; a touch device starts with
+MSAA 4× (and a lower resolution), a software GPU with anti-aliasing off (and
+50% resolution). From there the
 kit's auto-tuner follows the Stats reports to hold 60 fps with headroom:
 it lowers the resolution (under TAA, TAA's internal render scale first: the
 kit's `taa-scale` message) and raises it, above native on a ~1x desktop
@@ -167,22 +170,50 @@ frames, ignores the first seconds of warm-up, and remembers where it
 settled per display for the next visit. If it runs out of levers, or
 frames are missed at a resolution you chose, a small banner (the kit's,
 styled in `index.html`) says so after a few seconds without input.
-`?aa=<mode>` (`off`, `smaa`, `msaa`,
+`?aa=<mode>` (`off`, `smaa`, `msaa`, and with `?visibility` also
 `taa`, `taa-quality`, `taa-balanced`, `taa-performance`) picks one for a
 single visit without storing it, and `?reset` forgets every stored setting.
+
 **About** (bottom
 centre) says what the demo is and, on its Stats tab, what every number in the
 panel means (the panel's `what do these mean?` opens it there).
 
 Settings and Stats come from
 [awsm-renderer-kit](https://github.com/awsm-fun/awsm-renderer-kit), shared by
-every awsm-renderer template: its `SettingsPanel` and `StatsPanel` on the
-main thread (with the resolution auto-tuner), and its stats collector,
-anti-aliasing switch and TAA-scale setter in the render worker. What is
+every awsm-renderer template: its `SettingsPanel`, `GraphicsPanel` and
+`StatsPanel` on the main thread (with the resolution auto-tuner), and its stats
+collector, anti-aliasing switch, TAA-scale setter and the switches of Advanced
+graphics in the render worker. What is
 this app's own is in `packages/frontend/src/stats.rs` (the frame phases
 and the pose group) and `packages/frontend/src/main_thread.rs`
 (where the panels mount, and the words); the About modal is
 `packages/frontend/src/about.rs`.
+
+### Advanced graphics
+
+A button in the Settings opens it. It stands on the left, across from the
+Stats, so that you see what a switch does.
+
+- **Forward rendering.** The renderer can draw in two ways: forward (the
+  default here) or by a visibility buffer. It can't change that while it runs,
+  so the switch loads the page again. Forward is good at few lights and little
+  that covers each other. It has no TAA (MSAA is the default there), no
+  reflections of the scene and no contact shadows. *Depth first* is for forward
+  only. `?forward`, `?visibility` and `?prepass` try one for a single visit,
+  and `DRAW_FORWARD` in `main_thread.rs` is what everybody starts with.
+- **A switch per effect.** The scene says what is on. Only what somebody
+  changed is stored, so a new scene brings its own picture along. A switch the
+  scene has no use for, or that the forward path can't do, isn't shown.
+- **Measure what each costs.** Flips every switch three times and times the
+  GPU before and after, in up to a minute. The report can be copied. Costs
+  differ a lot between computers, so measure on a slow one too, in a release
+  build (`task serve`).
+
+On an Apple computer, the two robots take 2.4 ms of GPU time forward with
+MSAA 4× at 1600 × 900, of which their shadows are 1.8 ms. By the visibility
+buffer it is 5.6 ms, with TAA instead of MSAA, and a pass that smooths the
+shadows: look closely at their soft edges before you choose. Measure again with
+your own robots.
 
 ### Live stream, locally
 
@@ -250,8 +281,8 @@ for the details.
    The rest of the scene plays as authored: clips, texture flows and particles
    run, and the robots' poses are applied after them (keep clips off the
    robots' geoms: the poses own those). Anti-aliasing
-   is the template's (`ANTI_ALIASING` in `src/render_thread.rs`), not the
-   bundle's.
+   is what the Settings say (its defaults are in `settings_config` in
+   `packages/frontend/src/main_thread.rs`), not the bundle's.
 3. **Record** a capture, or stream from Isaac Lab:
    ```sh
    cargo run --release -p awsm-renderer-isaac-export-cli \
