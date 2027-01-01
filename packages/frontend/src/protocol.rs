@@ -170,6 +170,11 @@ pub enum RenderMsg {
     },
     /// First real frames have been presented.
     Ready,
+    /// The browser took the GPU away for good (a driver reset, a crashed GPU
+    /// process). Only a reload brings it back.
+    GpuLost {
+        reason: String,
+    },
     Error {
         message: String,
     },

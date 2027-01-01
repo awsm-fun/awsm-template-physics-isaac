@@ -67,7 +67,7 @@ flowchart LR
 
     MAIN -- "spawns, transfers the OffscreenCanvas" --> RENDER
     MAIN -- "spawns, init: captures base + stream URL" --> POSE
-    RENDER -. "RenderMsg: Progress, SceneReady with instances, Ready, Error · kit: aa-compile-*, graphics-options, graphics-done, measured, stats (~1/s)" .-> MAIN
+    RENDER -. "RenderMsg: Progress, SceneReady with instances, Ready, GpuLost, Error · kit: aa-compile-*, graphics-options, graphics-done, measured, stats (~1/s)" .-> MAIN
     MAIN -. "start + pose block + instances" .-> POSE
     MAIN -. "pose block, the camera state once per frame while it moves · kit: resize, anti-alias, taa-scale, graphics, measure, stats-view, stats-page (1/s)" .-> RENDER
     POSE -. "progress, source status, errors" .-> MAIN
